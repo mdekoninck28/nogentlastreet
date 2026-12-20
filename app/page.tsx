@@ -265,7 +265,7 @@ export default function Home() {
     return () => window.clearInterval(minuterie);
   }, []);
 
-  // Rechercher les rues dans Supabase via l'API.
+  // Rechercher les rues dans Eurobase via l'API.
   useEffect(() => {
     const terme = recherche.trim();
 

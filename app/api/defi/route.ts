@@ -1,96 +1,42 @@
-import { getSupabase } from "@/lib/supabase/server";
+import { connection } from "next/server";
+import { getEurobase } from "@/lib/eurobase/server";
+import { datesDefis } from "@/lib/defi-date";
 
-type PartiesParis = {
-  annee: number;
-  mois: number;
-  jour: number;
-  heure: number;
+type DefiRow = { rue_id: string; date_defi: string };
+type RueNomRow = { nom: string };
+type RueIndicesRow = {
+  indice_1: string;
+  indice_2: string;
+  indice_3: string;
 };
 
-function partiesParis(): PartiesParis {
-  const parties = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/Paris",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date());
-
-  const lire = (type: string): number => {
-    const valeur = Number(
-      parties.find((p) => p.type === type)?.value
-    );
-    if (Number.isNaN(valeur)) {
-      throw new Error(
-        `Impossible de lire "${type}" pour Europe/Paris.`
-      );
-    }
-    return valeur;
-  };
-
-  return {
-    annee: lire("year"),
-    mois: lire("month"),
-    jour: lire("day"),
-    heure: lire("hour"),
-  };
-}
-
-function formaterDate(
-  annee: number,
-  mois: number,
-  jour: number
-): string {
-  // Date.UTC gère les débordements de jour (ex. jour = 0 ou -1).
-  const date = new Date(Date.UTC(annee, mois - 1, jour));
-
-  return [
-    date.getUTCFullYear(),
-    String(date.getUTCMonth() + 1).padStart(2, "0"),
-    String(date.getUTCDate()).padStart(2, "0"),
-  ].join("-");
-}
-
-/**
- * Date du défi actif et du défi précédent.
- * Avant midi (heure de Paris), le défi actif est celui de la veille.
- */
-function datesDefis(): { actif: string; precedent: string } {
-  const { annee, mois, jour, heure } = partiesParis();
-
-  const decalage = heure < 12 ? -1 : 0;
-
-  return {
-    actif: formaterDate(annee, mois, jour + decalage),
-    precedent: formaterDate(annee, mois, jour + decalage - 1),
-  };
-}
-
 export async function GET() {
+  await connection();
+
   try {
-    const supabase = getSupabase();
+    const eb = getEurobase();
 
-    const { actif: date, precedent: datePrecedente } =
-      datesDefis();
+    const { actif: date, precedent: datePrecedente } = datesDefis();
 
-    // 1. Récupérer la réponse du défi précédent.
-    const { data: defiPrecedent, error: erreurDefiPrecedent } =
-      await supabase
+    // 1. Réponse du défi précédent.
+    const { data: defisPrecedents, error: erreurDefiPrecedent } =
+      await eb.db
         .from("defis_quotidiens")
-        .select("rue_id")
-        .eq("date_defi", datePrecedente)
-        .maybeSingle();
+        .select("rue_id", "date_defi")
+        .eq("date_defi", datePrecedente);
 
     if (erreurDefiPrecedent) {
       throw erreurDefiPrecedent;
     }
 
+    const defiPrecedent =
+      ((defisPrecedents as DefiRow[] | null) ?? [])[0] ?? null;
+
     let rueDHier: string | null = null;
 
     if (defiPrecedent) {
       const { data: ruePrecedente, error: erreurRuePrecedente } =
-        await supabase
+        await eb.db
           .from("rues")
           .select("nom")
           .eq("id", defiPrecedent.rue_id)
@@ -103,51 +49,47 @@ export async function GET() {
         );
       }
 
-      rueDHier = ruePrecedente.nom;
+      rueDHier = (ruePrecedente as RueNomRow).nom;
     }
 
-    // 2. Récupérer le défi actif.
-    const { data: defi, error: erreurDefi } = await supabase
+    // 2. Défi actif.
+    const { data: defis, error: erreurDefi } = await eb.db
       .from("defis_quotidiens")
-      .select("rue_id, date_defi")
-      .eq("date_defi", date)
-      .maybeSingle();
+      .select("rue_id", "date_defi")
+      .eq("date_defi", date);
 
     if (erreurDefi) {
       throw erreurDefi;
     }
 
+    const defi = ((defis as DefiRow[] | null) ?? [])[0] ?? null;
+
     // Le défi actif n'a pas encore été généré.
     if (!defi) {
       return Response.json(
-        {
-          date,
-          indices: [],
-          rueDHier,
-          defiDisponible: false,
-        },
+        { date, indices: [], rueDHier, defiDisponible: false },
         { headers: { "Cache-Control": "no-store" } }
       );
     }
 
-    // 3. Récupérer les indices du défi actif.
-    const { data: rue, error: erreurRue } = await supabase
+    // 3. Indices du défi actif.
+    const { data: rue, error: erreurRue } = await eb.db
       .from("rues")
-      .select("indice_1, indice_2, indice_3")
+      .select("indice_1", "indice_2", "indice_3")
       .eq("id", defi.rue_id)
       .single();
 
     if (erreurRue || !rue) {
-      throw (
-        erreurRue ?? new Error("Rue du défi actif introuvable.")
-      );
+      throw erreurRue ?? new Error("Rue du défi actif introuvable.");
     }
 
-    // 4. Renvoyer la date réellement enregistrée.
+    const indices = rue as RueIndicesRow;
+
+    // 4. Renvoyer la date réellement enregistrée (format YYYY-MM-DD).
     return Response.json(
       {
-        date: defi.date_defi,
-        indices: [rue.indice_1, rue.indice_2, rue.indice_3],
+        date: String(defi.date_defi).slice(0, 10),
+        indices: [indices.indice_1, indices.indice_2, indices.indice_3],
         rueDHier,
         defiDisponible: true,
       },

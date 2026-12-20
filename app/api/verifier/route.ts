@@ -1,5 +1,8 @@
-import { getSupabase } from "@/lib/supabase/server";
+import { getEurobase } from "@/lib/eurobase/server";
 import { datesDefis } from "@/lib/defi-date";
+
+type DefiRow = { rue_id: number };
+type RueNomRow = { nom: string };
 
 export async function POST(request: Request) {
   try {
@@ -13,14 +16,13 @@ export async function POST(request: Request) {
       );
     }
 
-    const supabase = getSupabase();
+    const eb = getEurobase();
     const { actif: dateActive } = datesDefis();
 
-    const { data: defi, error: erreurDefi } = await supabase
+    const { data: defis, error: erreurDefi } = await eb.db
       .from("defis_quotidiens")
       .select("rue_id")
-      .eq("date_defi", dateActive)
-      .maybeSingle();
+      .eq("date_defi", dateActive);
 
     if (erreurDefi) {
       console.error("Erreur lecture défi :", erreurDefi);
@@ -29,6 +31,8 @@ export async function POST(request: Request) {
         { status: 500 }
       );
     }
+
+    const defi = ((defis as DefiRow[] | null) ?? [])[0] ?? null;
 
     if (!defi) {
       return Response.json(
@@ -41,7 +45,7 @@ export async function POST(request: Request) {
       return Response.json({ correcte: false });
     }
 
-    const { data: rue, error: erreurRue } = await supabase
+    const { data: rue, error: erreurRue } = await eb.db
       .from("rues")
       .select("nom")
       .eq("id", defi.rue_id)
@@ -57,7 +61,7 @@ export async function POST(request: Request) {
 
     return Response.json({
       correcte: true,
-      nom: rue.nom,
+      nom: (rue as RueNomRow).nom,
     });
   } catch (error) {
     console.error("Erreur vérification :", error);
