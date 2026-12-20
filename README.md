@@ -19,3 +19,7 @@ Des fonctions exécutées par le serveur SQL permettent de générer le défi du
 ### Droits d'utilisation
 
 Vous êtes libre de réutiliser le présent code pour tout autre projet similaire.
+
+## **Information importante**
+
+Le site et sa base de données ont été migrés chez les hébergeurs Européens Eurobase.dev et Eurobase.app (serveurs hébergés en France). Voir la branche "main-eurobase" pour les changement que ça implique.
